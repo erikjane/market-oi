@@ -29,7 +29,7 @@ import json
 import os
 import sys
 import time
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 try:
@@ -183,21 +183,29 @@ def process_ticker(token, ticker, today_str, price_cache):
     cfg = TICKERS[ticker]
     price_key = cfg["price_key"]
 
-    rows = futoi_fetch_day(token, ticker, today_str)
-    if not rows:
-        print(f"[{ticker}] данных за {today_str} нет (выходной/до открытия/перерыв).")
-        # отдаём последнее, что есть, чтобы дашборд не падал в пустоту
-        return None, []
+    df_existing = load_existing_live(ticker)
+    day = date.fromisoformat(today_str)
+    oldest = (date.fromisoformat(str(df_existing["tradedate"].max()))
+              if not df_existing.empty else day - timedelta(days=14))
+    while True:
+        target = day.isoformat()
+        rows = [r for r in futoi_fetch_day(token, ticker, target)
+                if str(r["tradedate"]) == target]
+        if rows:
+            break
+        if day <= oldest:
+            return None, []
+        day -= timedelta(days=1)
 
     df_new = pd.DataFrame(rows)
     df_new["tradedate"] = df_new["tradedate"].astype(str)
-
-    df_existing = load_existing_live(ticker)
     if not df_existing.empty:
         old_day = str(df_existing["tradedate"].iloc[0])
-        if old_day != today_str:
+        if old_day != target:
             print(f"[{ticker}] новый торговый день: {old_day} -> {today_str}.")
-            old_row = futoi_reduce_day(df_existing.to_dict("records"), old_day)
+            closing_rows = [r for r in futoi_fetch_day(token, ticker, old_day)
+                            if str(r["tradedate"]) == old_day]
+            old_row = futoi_reduce_day(df_existing.to_dict("records") + closing_rows, old_day)
             if old_row is not None:
                 append_oi_history(ticker, old_day, old_row)
             if price_key not in price_cache.get("_history_done", set()):
@@ -206,14 +214,14 @@ def process_ticker(token, ticker, today_str, price_cache):
             df_existing = pd.DataFrame()
 
     df_all = df_new if df_existing.empty else pd.concat([df_existing, df_new], ignore_index=True)
-    df_all = df_all.drop_duplicates(subset=list(df_all.columns), keep="last")
+    df_all = df_all.drop_duplicates(subset=["tradedate", "tradetime", "clgroup"], keep="last")
 
     os.makedirs(DATA_DIR, exist_ok=True)
     df_all.to_csv(live_csv_path(ticker), index=False)
 
     last_point = compute_last_point(df_all)
     intraday = futoi_reduce_intraday(df_all.to_dict("records"))
-    return last_point, intraday
+    return last_point, intraday if target == today_str else []
 
 
 def rebuild_html(bundle):
@@ -248,7 +256,7 @@ def main():
             last_point, intraday = None, []
         price_cache["_history_done"].add(price_key)
 
-        is_live = last_point is not None
+        is_live = last_point is not None and last_point["tradedate"] == today_str
 
         oi_history = []
         if os.path.exists(oi_json_path(ticker)):
