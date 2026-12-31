@@ -118,6 +118,21 @@
   .btn-link{display:inline-block;background:var(--brand-lime);color:#0F2042;
             border-radius:10px;padding:10px 16px;font-size:13px;font-weight:600;
             text-decoration:none;font-family:inherit}
+
+  #willco{line-height:1.5;font-size:14px}
+  .will-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:16px;margin:16px 0}
+  .will-period{background:var(--page);padding:16px;border:1px solid var(--border);border-radius:12px}
+  .will-line,.will-axis{display:flex;justify-content:space-between;align-items:center;gap:8px}
+  .will-line strong{font-size:20px}
+  .will-axis{color:var(--text-secondary);font-size:12px;gap:0}
+  .will-axis span{width:0;display:flex;justify-content:center}
+  .will-axis span:first-child{justify-content:flex-start}
+  .will-axis span:last-child{justify-content:flex-end}
+  .will-bar{height:7px;position:relative;margin:18px 0 7px;border-radius:8px;background:linear-gradient(to right,var(--delta-down) 20%,var(--baseline) 20% 80%,var(--delta-up) 80%)}
+  .will-bar i{position:absolute;top:50%;transform:translate(-50%,-50%);width:12px;height:12px;background:var(--text-primary);border-radius:50%;border:2px solid var(--surface-1)}
+  #willco summary{cursor:pointer;font-weight:600}
+  #willco details{padding-top:12px;border-top:1px solid var(--border);margin-top:14px}
+  #willco p{margin:6px 0;color:var(--text-secondary)}
 </style>
 <body>
 <div class="wrap">
@@ -216,6 +231,28 @@
       <button class="btn" id="moreRows">Показать больше</button>
     </div>
   </div>
+
+  <section id="willco" hidden>
+    <h2 class="section-title">Сигналы по открытому интересу · Индекс Мосбиржи</h2>
+    <div class="card">
+      <strong id="will-date"></strong>
+      <p id="will-position"></p>
+      <div class="will-grid" id="will-values"></div>
+      <strong id="will-summary"></strong>
+      <p>0–20 — шорт, 80–100 — лонг. Между 20 и 80 сигнала нет. Значение показывает положение в историческом диапазоне, а не вероятность движения цены.</p>
+      <details>
+        <summary>Как читать сигнал и как он работал в 2026 году</summary>
+        <p>Складываем чистые позиции юрлиц по MX и IMOEXF, разделив объём вечного фьючерса на 10. Делим результат на общий открытый интерес по одной стороне в тех же единицах. Минимум этой доли за выбранный период соответствует 0, максимум — 100.</p>
+        <p>Для расчёта берём срезы по средам после завершения торгов. Если в среду торгов не было, используем последнюю общую дату за предыдущие пять дней. Каждую неделю пересчитываем диапазон отдельно для 13 и 26 недель.</p>
+        <div class="will-grid">
+          <div class="will-period"><b>13 недель · +58,07% за 2026 год</b><p>7 из 8 сделок прибыльные<br>Максимальная просадка −7,43%</p></div>
+          <div class="will-period"><b>26 недель · +37,52% за 2026 год</b><p>5 из 7 сделок прибыльные<br>Максимальная просадка −9,67%</p></div>
+        </div>
+        <p>Модельный тест по квартальному MX без плеча. Вход на закрытии следующей сессии, удержание 20 сессий без повторного входа. Расходы 0,1% на сделку и ещё 0,1% за перенос серии. Результат с реинвестированием. Сделок мало, итог чувствителен к дню входа.</p>
+        <p>Метки отражают условие для нового входа. В тесте открытая позиция сохранялась до конца срока, даже если сигнал исчезал.</p>
+      </details>
+    </div>
+  </section>
 
   <p class="section-title">Обучающие материалы по открытому интересу в Клубе</p>
   <div class="learn-links">
@@ -944,7 +981,81 @@ document.getElementById('moreRows').addEventListener('click', ()=>{
   renderChangesTable();
 });
 
+
+function weeklyPositionSamples(mx, perpetual) {
+  const day = 86400000;
+  const now = new Date(Date.now() + 3*3600000);
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const last = mx.lastPoint;
+  const other = perpetual.lastPoint;
+  const sameSnapshot = last.tradedate === other.tradedate && last.last_time === other.last_time;
+  const closed = Date.parse(last.tradedate) < today || last.last_time >= '23:50:00';
+  function history(bundle) {
+    const rows = new Map(bundle.data.map(r => [Date.parse(r[0]), [r[6], r[1]+r[4]]]));
+    if (sameSnapshot && closed) {
+      const groups = bundle.lastPoint.groups;
+      rows.set(Date.parse(last.tradedate), [groups.YUR.net, groups.FIZ.long+groups.YUR.long]);
+    }
+    return rows;
+  }
+  const main = history(mx), extra = history(perpetual);
+  const common = [...main.keys()].filter(t => extra.has(t)).sort((a,b)=>a-b);
+  if (!common.length) return [];
+  let end = common[common.length-1];
+  end -= ((new Date(end).getUTCDay()+4)%7)*day;
+  const samples = [];
+  for (let week=end; week>=end-25*7*day; week-=7*day) {
+    const date = common.findLast(t => t<=week && week-t<=5*day);
+    if (date === undefined) break;
+    const [net,oi] = main.get(date), [perpNet,perpOi] = extra.get(date);
+    const total = oi + perpOi/10;
+    if (!(total>0)) break;
+    const position = net+perpNet/10;
+    samples.push({date,position,ratio:position/total});
+  }
+  return samples;
+}
+
+function renderWillco(){
+  const panel = document.getElementById('willco');
+  panel.hidden = !['MX','IMOEXF'].includes(currentTicker);
+  if (panel.hidden) return;
+  const samples = BUNDLE.MX && BUNDLE.IMOEXF ? weeklyPositionSamples(BUNDLE.MX,BUNDLE.IMOEXF) : [];
+  const first = samples[0];
+  const format = (v, digits) => v.toLocaleString('ru-RU',{minimumFractionDigits:digits,maximumFractionDigits:digits});
+  document.getElementById('will-date').textContent = first ?
+    'Недельный срез за '+new Date(first.date).toLocaleDateString('ru-RU',{timeZone:'UTC'})+' · MX + IMOEXF ÷ 10' :
+    'Нет общего недельного среза по двум фьючерсам';
+  document.getElementById('will-position').textContent = first ?
+    'Чистая позиция юрлиц в эквиваленте MX: '+format(first.position,1)+' контр. · Доля в ОИ: '+format(first.ratio*100,2)+'%' : '';
+  const grid = document.getElementById('will-values');
+  grid.replaceChildren();
+  const signals = [13,26].map(period=>{
+    const values = samples.slice(0,period).map(s=>s.ratio);
+    const low = Math.min(...values), high = Math.max(...values);
+    const card = document.createElement('div');
+    card.className = 'will-period';
+    grid.appendChild(card);
+    if (values.length<period || !(high>low)) {
+      card.textContent = period+' недель · Недостаточно данных';
+      return null;
+    }
+    const value = 100*(first.ratio-low)/(high-low);
+    const signal = value<=20 ? 'Шорт' : value>=80 ? 'Лонг' : 'Нет сигнала';
+    const color = value<=20 ? 'down' : value>=80 ? 'up' : '';
+    card.innerHTML = `<div class="will-line"><b>${period} недель</b><strong>${format(value,2)}</strong></div>
+      <div class="will-bar" aria-hidden="true"><i style="left:${value}%"></i></div>
+      <div class="will-axis"><span>0</span><span>20</span><span>40</span><span>60</span><span>80</span><span>100</span></div>
+      <div class="will-line"><strong style="color:var(--delta-${color},var(--text-primary))">${signal}</strong></div>`;
+    return signal;
+  });
+  document.getElementById('will-summary').textContent = signals.includes(null) ? '' :
+    signals[0]!==signals[1] ? 'Единого сигнала по двум периодам нет.' :
+    signals[0]==='Нет сигнала' ? 'Оба индикатора вне зон входа.' : 'Оба периода дают сигнал на '+signals[0].toLowerCase()+'.';
+}
+
 function renderAll(){
+  renderWillco();
   renderInstrumentChips();
   renderChips();
   renderLastPoint();
