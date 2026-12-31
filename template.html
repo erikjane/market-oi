@@ -235,7 +235,12 @@
   <section id="willco" hidden>
     <h2 class="section-title">Сигналы по открытому интересу · Индекс Мосбиржи</h2>
     <div class="card">
-      <strong id="will-date"></strong>
+      <strong id="moment-date"></strong>
+      <p id="moment-position"></p>
+      <div class="will-grid" id="moment-values"></div>
+      <strong id="moment-summary"></strong>
+      <p>Текущий сигнал может измениться до закрытия среды. Результаты теста относятся к недельному сигналу.</p>
+      <div style="border-top:1px solid var(--border);margin-top:16px;padding-top:16px"><strong id="will-date"></strong></div>
       <p id="will-position"></p>
       <div class="will-grid" id="will-values"></div>
       <strong id="will-summary"></strong>
@@ -243,7 +248,7 @@
       <details>
         <summary>Как читать сигнал и как он работал в 2026 году</summary>
         <p>Складываем чистые позиции юрлиц по MX и IMOEXF, разделив объём вечного фьючерса на 10. Делим результат на общий открытый интерес по одной стороне в тех же единицах. Минимум этой доли за выбранный период соответствует 0, максимум — 100.</p>
-        <p>Для расчёта берём срезы по средам после завершения торгов. Если в среду торгов не было, используем последнюю общую дату за предыдущие пять дней. Каждую неделю пересчитываем диапазон отдельно для 13 и 26 недель.</p>
+        <p>Для текущего значения берём последний синхронный снимок MX и IMOEXF и 12 или 25 предыдущих сред. После закрытия среды оба расчёта совпадают. Для недельного сигнала берём срезы по средам после завершения торгов. Если в среду торгов не было, используем последнюю общую дату за предыдущие пять дней. Каждую неделю пересчитываем диапазон отдельно для 13 и 26 недель.</p>
         <div class="will-grid">
           <div class="will-period"><b>13 недель · +58,07% за 2026 год</b><p>7 из 8 сделок прибыльные<br>Максимальная просадка −7,43%</p></div>
           <div class="will-period"><b>26 недель · +37,52% за 2026 год</b><p>5 из 7 сделок прибыльные<br>Максимальная просадка −9,67%</p></div>
@@ -1021,14 +1026,41 @@ function renderWillco(){
   panel.hidden = !['MX','IMOEXF'].includes(currentTicker);
   if (panel.hidden) return;
   const samples = BUNDLE.MX && BUNDLE.IMOEXF ? weeklyPositionSamples(BUNDLE.MX,BUNDLE.IMOEXF) : [];
+  const mx = BUNDLE.MX?.lastPoint;
+  const perp = BUNDLE.IMOEXF?.lastPoint;
+  const moment = [];
+  if (mx && perp && mx.tradedate === perp.tradedate && mx.last_time === perp.last_time &&
+      mx.last_time && mx.last_time !== '00:00:00') {
+    const date = Date.parse(mx.tradedate);
+    const position = mx.groups.YUR.net + perp.groups.YUR.net/10;
+    const openInterest = group => group.FIZ.long + group.YUR.long;
+    const total = openInterest(mx.groups) + openInterest(perp.groups)/10;
+    if (Number.isFinite(position) && total>0) {
+      moment.push({date,position,ratio:position/total,time:mx.last_time.slice(0,5)},
+                  ...samples.filter(sample=>sample.date<date));
+    }
+  }
+  renderPositionSignal('moment',moment);
+  renderPositionSignal('will',samples);
+}
+
+function renderPositionSignal(prefix,samples){
   const first = samples[0];
   const format = (v, digits) => v.toLocaleString('ru-RU',{minimumFractionDigits:digits,maximumFractionDigits:digits});
-  document.getElementById('will-date').textContent = first ?
-    'Недельный срез за '+new Date(first.date).toLocaleDateString('ru-RU',{timeZone:'UTC'})+' · MX + IMOEXF ÷ 10' :
-    'Нет общего недельного среза по двум фьючерсам';
-  document.getElementById('will-position').textContent = first ?
-    'Чистая позиция юрлиц в эквиваленте MX: '+format(first.position,1)+' контр. · Доля в ОИ: '+format(first.ratio*100,2)+'%' : '';
-  const grid = document.getElementById('will-values');
+  const field = name => document.getElementById(prefix+'-'+name);
+  const grid = field('values');
+  if (!first){
+    field('date').textContent = prefix==='moment' ? 'Текущий сигнал · ждём данные MX и IMOEXF за одно время' :
+      'Нет общего недельного среза по двум фьючерсам';
+    grid.replaceChildren();
+    field('position').textContent = field('summary').textContent = '';
+    return;
+  }
+  const stamp = new Date(first.date).toLocaleDateString('ru-RU',{timeZone:'UTC'});
+  field('date').textContent = prefix==='moment' ? 'Текущий сигнал · '+stamp+' в '+first.time+' мск' :
+    'Недельный сигнал по средам · '+stamp;
+  field('position').textContent = 'MX + IMOEXF ÷ 10 · Чистая позиция юрлиц: '+format(first.position,1)+
+    ' контр. MX · Доля в ОИ: '+format(first.ratio*100,2)+'%';
   grid.replaceChildren();
   const signals = [13,26].map(period=>{
     const values = samples.slice(0,period).map(s=>s.ratio);
@@ -1049,7 +1081,7 @@ function renderWillco(){
       <div class="will-line"><strong style="color:var(--delta-${color},var(--text-primary))">${signal}</strong></div>`;
     return signal;
   });
-  document.getElementById('will-summary').textContent = signals.includes(null) ? '' :
+  field('summary').textContent = signals.includes(null) ? '' :
     signals[0]!==signals[1] ? 'Единого сигнала по двум периодам нет.' :
     signals[0]==='Нет сигнала' ? 'Оба индикатора вне зон входа.' : 'Оба периода дают сигнал на '+signals[0].toLowerCase()+'.';
 }
@@ -1086,4 +1118,43 @@ document.getElementById('copyCsv').addEventListener('click', async (e)=>{
 
 loadTicker(currentTicker);
 renderAll();
+
+// On an open dashboard, use only data published by the same site.
+let checkingSnapshot = false;
+async function refreshPublishedData(){
+  if (checkingSnapshot || document.hidden) return;
+  checkingSnapshot = true;
+  try {
+    const response = await fetch(location.pathname, {cache:'no-store'});
+    if (!response.ok) return;
+    const match = (await response.text()).match(/^const BUNDLE = (.+);$/m);
+    if (!match) return;
+    const next = JSON.parse(match[1]);
+    const timestamp = point => point.tradedate+' '+point.last_time;
+    let changed = false;
+    for (const ticker of TICKER_ORDER){
+      const incoming = next[ticker];
+      if (!incoming?.lastPoint || !Array.isArray(incoming.data)) continue;
+      const previous = BUNDLE[ticker].lastPoint;
+      if (timestamp(incoming.lastPoint)<timestamp(previous)) continue;
+      if (JSON.stringify(incoming.lastPoint)===JSON.stringify(previous)) continue;
+      BUNDLE[ticker] = incoming;
+      changed = true;
+    }
+    if (changed){
+      const shown = changesDatesShown;
+      loadTicker(currentTicker);
+      changesDatesShown = shown;
+      renderAll();
+    }
+  } catch {
+    // Keep the last dated snapshot until the next successful check.
+  } finally {
+    checkingSnapshot = false;
+  }
+}
+if (location.protocol==='https:'){
+  setInterval(refreshPublishedData, 300000);
+  document.addEventListener('visibilitychange',refreshPublishedData);
+}
 </script>
